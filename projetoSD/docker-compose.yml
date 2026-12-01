@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    command: server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - swdata:/data
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json
+  influx-dev:
+    image: influxdb:2
+    ports: ["127.0.0.1:8086:8086"]
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_PASSWORD: senha-de-teste
+      DOCKER_INFLUXDB_INIT_ORG: estufa
+      DOCKER_INFLUXDB_INIT_BUCKET: sensores
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: token-de-teste
+  auth:
+    build: ./auth
+    env_file: .env
+    depends_on: [postgres]
+  visao:
+    build: ./visao
+  dados:
+    build: ./dados
+    env_file: .env
+    depends_on: [postgres, seaweedfs, visao]
+  nginx:
+    image: nginx:stable
+    ports: ["80:80"]
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf
+      - ./web:/usr/share/nginx/html
+    depends_on: [auth, dados]
+volumes:
+  pgdata:
+  swdata:
