@@ -1,0 +1,8 @@
+{"identities": [
+ {"name": "escrita",
+ "credentials": [{"accessKey": "CHAVE_E", "secretKey": "SEGREDO_E"}],
+ "actions": ["Write:fotos"]},
+ {"name": "leitura",
+ "credentials": [{"accessKey": "CHAVE_L", "secretKey": "SEGREDO_L"}],
+ "actions": ["Read:fotos", "List:fotos"]}
+]}
