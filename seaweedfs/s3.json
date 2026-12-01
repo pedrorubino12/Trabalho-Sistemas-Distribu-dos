@@ -4,8 +4,8 @@
       "name": "escrita",
       "credentials": [
         {
-          "accessKey": "troque_esta_write_access_key",
-          "secretKey": "troque_esta_write_secret_key"
+          "accessKey": "CHAVE_E",
+          "secretKey": "SEGREDO_E"
         }
       ],
       "actions": [
@@ -16,8 +16,8 @@
       "name": "leitura",
       "credentials": [
         {
-          "accessKey": "troque_esta_read_access_key",
-          "secretKey": "troque_esta_read_secret_key"
+          "accessKey": "CHAVE_L",
+          "secretKey": "SEGREDO_L"
         }
       ],
       "actions": [

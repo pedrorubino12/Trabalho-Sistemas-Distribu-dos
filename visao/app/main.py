@@ -11,6 +11,11 @@ modelo = YOLO("yolov8n.pt")
 CLASSES_PERMITIDAS = [41, 58, 75]
 
 
+@app.get("/")
+def status():
+    return {"status": "ok"}
+
+
 @app.get("/health")
 def health_check():
     return {"status": "ok", "servico": "visao"}

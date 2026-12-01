@@ -1,5 +1,0 @@
-fastapi
-uvicorn
-psycopg[binary]
-PyJWT
-bcrypt

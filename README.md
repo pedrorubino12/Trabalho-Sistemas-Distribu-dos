@@ -1,6 +1,6 @@
 # Sistema Distribuído de Monitoramento Agrícola
 
-Repositório do trabalho de **Sistemas Distribuídos** — arquitetura em microsserviços conteinerizados (**Docker Compose**) para monitoramento de estufa/horticultura com controle de acesso via **JWT**, séries temporais no **InfluxDB 2**, armazenamento de imagens em **SeaweedFS (S3)** e processamento assíncrono de visão computacional (**YOLOv8 + Tesseract OCR**).
+Repositório do trabalho de **Sistemas Distribuídos** — arquitetura em microsserviços conteinerizados (**Docker Compose**) para monitoramento de estufa/horticultura com controle de acesso via **JWT**, séries temporais no **InfluxDB 2**, armazenamento de imagens em **SeaweedFS (S3)** e processamento de visão computacional (**YOLOv8 + Tesseract OCR**).
 
 > Para detalhes completos das regras de negócio, EXIF/UTC e requisitos de avaliação, consulte o [CONTEXTO.md](./CONTEXTO.md).
 
@@ -13,7 +13,7 @@ Repositório do trabalho de **Sistemas Distribuídos** — arquitetura em micros
          │
          ▼ (Porta 80 - Única porta pública em produção)
    [ Nginx Gateway ]
-    ├── /            ──► Frontend estático (web/)
+    ├── /            ──► Frontend estático (web/index.html, web/app.js)
     ├── /api/auth/   ──► [ auth:8000 ]   ──► PostgreSQL 17 (banco: auth)
     └── /api/dados/  ──► [ dados:8000 ]  ──► PostgreSQL 17 (banco: dados)
                               │   │   │
@@ -50,82 +50,57 @@ echo "s3.bucket.create -name fotos" | docker compose exec -T seaweedfs weed shel
 echo "s3.bucket.list" | docker compose exec -T seaweedfs weed shell
 ```
 
-### 2.4. Testar os healthchecks pelo Gateway
+### 2.4. Criar o primeiro usuário administrador (bootstrap)
 ```bash
-curl -i http://localhost/api/auth/health
-curl -i http://localhost/api/dados/health
+docker compose exec auth python criar_usuario.py
+```
+
+### 2.5. Testar as rotas básicas pelo Gateway
+```bash
+curl -i http://localhost/api/auth/
+curl -i http://localhost/api/dados/
 ```
 
 ---
 
-## 3. Contrato do Microsserviço `auth` (Para integração com `dados`, `web` e `bruno`)
+## 3. Contratos dos Microsserviços
 
-Todas as chamadas externas passam pelo Nginx com o prefixo `/api/auth/`:
+### 3.1. `auth` (`/api/auth/` -> `http://auth:8000/`)
+| Método e Rota Externa | Descrição |
+| :--- | :--- |
+| `GET /api/auth/` | Healthcheck básico (`{"status": "ok"}`). |
+| `POST /api/auth/registrar` | Cadastro aberto de usuário com papel fixo `"cliente"` (`login` de 3–50 chars, `senha` de 8–72 chars). Retorna `201 Created` (`409` se duplicado). |
+| `POST /api/auth/usuarios` | Cadastro autenticado (exige Bearer JWT com `papel: "administrador"`), aceitando `"cliente"` ou `"administrador"`. |
+| `POST /api/auth/login` | Valida credenciais (`bcrypt`) e retorna `{"token": "<JWT>", "papel": "..."}`. |
 
-| Método e Rota Externa | Rota Interna (`auth:8000`) | Descrição |
-| :--- | :--- | :--- |
-| `GET /api/auth/health` | `GET /health` | Verifica saúde da API e conexão com o banco `auth` (`200` ou `503`). |
-| `POST /api/auth/register` | `POST /register` | Cadastra usuário (`201 Created`, `409 Conflict` se login já existir). |
-| `POST /api/auth/login` | `POST /login` | Valida credenciais e emite o token JWT (`200 OK` ou `401 Unauthorized`). |
+- **JWT emitido (`HS256`):** assinado com `JWT_SECRET`, contendo `sub` (login), `papel` (`cliente` ou `administrador`) e `exp` (validade de 2 horas).
+- **Header esperado nas rotas protegidas:** `Authorization: Bearer <token>`.
 
-### Exemplos de Requisição
+### 3.2. `dados` (`/api/dados/` -> `http://dados:8000/`)
+| Método e Rota Externa | Descrição |
+| :--- | :--- |
+| `GET /api/dados/` | Healthcheck básico (`{"status": "ok"}`). |
+| `GET /api/dados/leituras?inicio=...&fim=...` | Rota protegida por JWT; consulta leituras do InfluxDB (`temperature`, `humidity`, `pressure`, `rssi`) no período e converte para UTC (assumindo `America/Sao_Paulo` se vier sem fuso). |
 
-**Cadastro (`POST /api/auth/register`):**
-```bash
-curl -X POST http://localhost/api/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"login": "admin1", "senha": "senha123", "papel": "administrador"}'
-```
-*(Valores aceitos para `papel`: `"cliente"` ou `"administrador"`.)*
+### 3.3. `visao` (interno em `http://visao:8000`, sem rota no Nginx)
+| Método e Rota Interna | Descrição |
+| :--- | :--- |
+| `GET /` e `GET /health` | Healthcheck do serviço (`visao`). |
+| `POST /analisar` | Recebe multipart `arquivo` (imagem), aplica `ImageOps.exif_transpose`, executa `YOLOv8` (`yolov8n.pt`) nas classes COCO `41` (`cup`), `58` (`potted plant`) e `75` (`vase`) e roda `Tesseract OCR` (`lang="por"`) em cada recorte detectado. Retorna `{"deteccoes": [{"classe", "confianca", "texto_lido"}]}`. |
 
-**Login (`POST /api/auth/login`):**
-```bash
-curl -X POST http://localhost/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"login": "admin1", "senha": "senha123"}'
-```
-
-**Resposta do Login:**
-```json
-{
-  "access_token": "<TOKEN_JWT>",
-  "token_type": "bearer",
-  "papel": "administrador"
-}
-```
-
-### Formato do Payload JWT (Validação no serviço `dados`)
-- **Algoritmo:** `HS256`
-- **Segredo:** variável de ambiente `JWT_SECRET` (já injetada em `dados` via `env_file: .env`)
-- **Header esperado nas requisições autenticadas:** `Authorization: Bearer <access_token>`
-- **Claims assinados no token:**
-  ```json
-  {
-    "sub": "admin1",
-    "uid": 1,
-    "papel": "administrador",
-    "iat": 1796076000,
-    "exp": 1796104800
-  }
-  ```
+### 3.4. Frontend (`web/`)
+- Servido na raiz `/` pelo Nginx (`web/index.html` e `web/app.js`).
+- Inclui login, cadastro aberto de cliente, cadastro de usuários por administradores e consulta de leituras por intervalo de data/hora.
 
 ---
 
-## 4. Referência Rápida da Infraestrutura Interna
+## 4. Referência Rápida de Infraestrutura Interna
 
-Para o desenvolvimento dos serviços `dados` e `visao`:
-
-- **PostgreSQL (`postgres:5432`):**
-  - `AUTH_DB_URL`: banco `auth` -> tabela `usuarios`
-  - `DADOS_DB_URL`: banco `dados` -> tabelas `fotos` e `deteccoes` (esquema em [`postgres/init.sql`](./postgres/init.sql))
-  - *Importante:* mantenha retentativa (*retry*) na conexão inicial com o banco (veja exemplo em [`auth/app/main.py`](./auth/app/main.py)).
-- **SeaweedFS S3 (`http://seaweedfs:8333`, bucket `fotos`):**
-  - Upload (`administrador`): usar `S3_WRITE_KEY` e `S3_WRITE_SECRET` (permissão exclusiva `Write:fotos`).
-  - Consulta/Download (`cliente`/`administrador`): usar `S3_READ_KEY` e `S3_READ_SECRET` (permissões `Read:fotos` e `List:fotos`).
-- **InfluxDB 2:**
-  - Parametrizado por `INFLUX_URL`, `INFLUX_ORG`, `INFLUX_BUCKET` e `INFLUX_TOKEN`.
-- **Serviço `visao`:**
-  - Acessível internamente pelo serviço `dados` em `http://visao:8000` (sem rota externa no Nginx).
+- **PostgreSQL (`postgres:5432`):** bancos `auth` (`usuarios`) e `dados` (`fotos`, `deteccoes`) definidos em [`postgres/init.sql`](./postgres/init.sql).
+- **SeaweedFS S3 (`http://seaweedfs:8333`, bucket `fotos`):** configurado em [`seaweedfs/s3.json`](./seaweedfs/s3.json) com as chaves do `.env.example`:
+  - Escrita (`S3_WRITE_KEY=CHAVE_E`, `S3_WRITE_SECRET=SEGREDO_E`): permissão `Write:fotos`.
+  - Leitura (`S3_READ_KEY=CHAVE_L`, `S3_READ_SECRET=SEGREDO_L`): permissões `Read:fotos` e `List:fotos`.
+- **InfluxDB 2:** parametrizado via `INFLUX_URL`, `INFLUX_ORG`, `INFLUX_BUCKET` e `INFLUX_TOKEN`.
 
 ---
 

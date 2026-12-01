@@ -1,2 +1,10 @@
 fastapi
-uvicorn[standard]
+uvicorn
+psycopg[binary]
+PyJWT
+influxdb-client
+boto3
+Pillow
+python-multipart
+tzdata
+requests
